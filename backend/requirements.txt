@@ -1,0 +1,11 @@
+# Dependensi backend inferensi PlantVile.
+# Dipisah dari requirements.txt root supaya CI ringan: backend/app.py mengimpor
+# tensorflow & keras secara lazy di dalam fungsi, jadi route bisa diuji tanpa TF.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pillow>=10.0
+numpy>=2.0
+
+# untuk smoke test endpoint
+httpx>=0.27
+pytest>=8.0
