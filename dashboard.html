@@ -333,6 +333,8 @@ td.barcell{width:32%}
 .mx-ylab span,.mx-xlab span{display:grid;place-items:center;line-height:1}
 .mx-xlab span{writing-mode:vertical-rl}
 .mx-img{width:100%;border-radius:var(--r-sm);display:block}
+.mx-missing{margin:0;padding:1.1rem;border-radius:var(--r-sm);border:1px dashed var(--line);
+  color:var(--ink-2);font-size:.86rem;line-height:1.5}
 .mx-legend{display:flex;align-items:center;gap:8px;margin-top:12px;
   font-family:var(--mono);font-size:9.5px;color:var(--faint)}
 .mx-legend .ramp{flex:1;height:4px;border-radius:99px;
@@ -960,6 +962,13 @@ function renderMatrix(st){
   if (!cls.length){ host.innerHTML = ""; return; }
 
   const n = cls.length;
+  // angka contoh hanya untuk mode demo; run asli tanpa matrix JSON jangan
+  // menampilkan matriks karangan, cukup beri tahu bahwa detailnya tidak tersedia
+  if (!st.matrix && !isDemo()){
+    host.innerHTML = `<p class="mx-missing">Confusion matrix mentah tidak disertakan
+      pada run ini — hanya PNG di panel sebelah.</p>`;
+    return;
+  }
   const mx = st.matrix || demoMatrix(cls);
   const max = Math.max(1, ...mx.flat());
   $("#mxMax").textContent = String(max);
@@ -1070,7 +1079,16 @@ async function loadRun(dir){
   }
 }
 
+/* Daftar run: pakai /api/runs kalau dashboard disajikan backend FastAPI.
+   Fallback ke directory listing saat dibuka lewat `python -m http.server`. */
 async function discoverRuns(){
+  try {
+    const res = await fetch("api/runs", {cache:"no-store"});
+    if (res.ok){
+      const body = await res.json();
+      if (body.runs?.length) return body.runs.map(r => r.path);
+    }
+  } catch {}
   try {
     const res = await fetch("runs/", {cache:"no-store"});
     if (!res.ok) return [];
@@ -1104,7 +1122,10 @@ async function discoverRuns(){
     const web = meta.models?.[meta.recommended_web_model];
     sel.add(new Option("Hasil deliverable · " + (web?.arch || "Kaggle"), "kaggle"));
   }
-  runs.forEach(r => sel.add(new Option(r, "runs/" + r)));
+  // path dari /api/runs sudah lengkap (results/reports/<id>); fallback listing
+  // hanya memberi nama run sehingga butuh prefix runs/
+  runs.forEach(r => sel.add(new Option(r.split("/").filter(Boolean).pop(),
+    r.includes("/") ? r : "runs/" + r)));
   sel.addEventListener("change", () => {
     if (sel.value === "kaggle") renderKaggle();
     else if (sel.value) loadRun(sel.value);
