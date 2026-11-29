@@ -141,14 +141,16 @@ def cfg_data_for(arch: str) -> dict:
 
 def load_model(model_key: str | None = None) -> dict:
     """Muat model sekali per key; dipakai ulang sepanjang proses hidup."""
-    import keras
-
     meta = metadata()
     key = model_key or meta["recommended_web_model"]
+    # validasi dilakukan sebelum impor keras supaya instalasi tanpa TensorFlow
+    # tetap bisa menjawab "model tidak ada" alih-alih ModuleNotFoundError
     if key not in meta["models"]:
         raise HTTPException(404, f"model '{key}' tidak ada di metadata")
     if key in _cache:
         return _cache[key]
+
+    import keras
 
     spec = meta["models"][key]
     rel = spec["files"].get("keras_fp32")

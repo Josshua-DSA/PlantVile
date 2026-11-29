@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -24,6 +25,15 @@ from backend.app import ARCH_FOR_MODEL, app, calibrate  # noqa: E402
 
 client = TestClient(app)
 ARTIFACTS = ROOT / "results" / "artifacts"
+REPORTS = ROOT / "results" / "reports"
+
+# results/reports/* dan bobot model ter-gitignore, jadi checkout CI bersih tidak
+# punya run sama sekali. Tes yang butuh artefak deliverable di-skip, bukan gagal:
+# yang diuji di CI adalah kontrak API, bukan kelengkapan data lokal.
+needs_reports = pytest.mark.skipif(
+    not REPORTS.is_dir() or not any(REPORTS.glob("*/*_metrics.json")),
+    reason="artefak run tidak ada di checkout ini (results/reports ter-gitignore)",
+)
 
 
 def test_health_reports_classes_from_metadata():
@@ -45,6 +55,7 @@ def test_models_endpoint_returns_all_benchmarked_models():
         assert "keras_fp32" in formats
 
 
+@needs_reports
 def test_metrics_aggregates_every_run_dir():
     body = client.get("/api/metrics").json()
     # hanya direktori yang benar-benar punya *_metrics.json yang dihitung;
@@ -64,6 +75,7 @@ def test_metrics_aggregates_every_run_dir():
         assert 0.0 <= split["accuracy"] <= 1.0
 
 
+@needs_reports
 def test_runs_endpoint_lists_openable_runs_with_assets():
     body = client.get("/api/runs").json()
     assert body["count"] > 0
@@ -139,6 +151,7 @@ def test_predict_page_serves_html():
     assert "api/models" in res.text and "api/predict" in res.text
 
 
+@needs_reports
 def test_confusion_reconstructs_runs_with_complete_pairs():
     # m4b salah 20 kali dan seluruhnya masuk confused_pairs -> eksak
     body = client.get("/api/confusion", params={"run": "m4b_mobilenetv3l_ft"}).json()
@@ -153,6 +166,7 @@ def test_confusion_reconstructs_runs_with_complete_pairs():
     assert body["correct"] > body["misclassified"]
 
 
+@needs_reports
 def test_confusion_flags_runs_with_truncated_pairs():
     # m1/m3a/m4a salah lebih banyak daripada isi confused_pairs -> matriks
     # hanya batas bawah, dan API harus mengatakannya, bukan mengarang angka
@@ -162,6 +176,7 @@ def test_confusion_flags_runs_with_truncated_pairs():
     assert sum(sum(r) for r in body["matrix"]) < body["total"]
 
 
+@needs_reports
 def test_confusion_rejects_traversal_and_unknown_run():
     assert client.get("/api/confusion", params={"run": "../artifacts"}).status_code == 400
     assert client.get("/api/confusion", params={"run": "tidak_ada"}).status_code == 404
