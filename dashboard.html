@@ -134,6 +134,14 @@ html[data-glass="full"] .sheet{
   background-size:5px 5px,5px 5px;background-repeat:no-repeat}
 .pick input{width:200px}
 .pick input::placeholder{color:var(--faint)}
+.pick .try{
+  display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 18px;
+  border-radius:var(--r-sm);text-decoration:none;font-size:13px;font-weight:500;
+  color:#08130c;background:var(--leaf);border:1px solid transparent;
+  white-space:nowrap;transition:filter .15s ease,transform .15s ease;
+}
+.pick .try:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.pick .try span{font-size:14px;line-height:1}
 select:focus-visible,input:focus-visible,button:focus-visible{
   outline:2px solid var(--leaf);outline-offset:2px}
 
@@ -342,6 +350,47 @@ td.barcell{width:32%}
 
 .p-samples img{width:100%;border-radius:var(--r-sm);display:block;border:1px solid var(--line)}
 
+/* carousel contoh prediksi */
+.car{display:flex;flex-direction:column;gap:11px}
+.car-track{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.car-card{border:1px solid var(--line);border-radius:var(--r-sm);overflow:hidden;
+  background:rgba(255,255,255,.02);transition:border-color .15s ease,transform .15s ease}
+.car-card:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.22)}
+.car-card img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#081310}
+.car-meta{padding:8px 9px;display:flex;flex-direction:column;gap:2px}
+.car-true{font-family:var(--mono);font-size:9.5px;color:var(--faint);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.car-pred{font-size:11.5px;color:rgba(232,242,236,.94);line-height:1.25;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.car-conf{font-family:var(--mono);font-size:10px;color:var(--leaf)}
+.car-card.bad{border-color:rgba(230,142,142,.45)}
+.car-card.bad .car-conf{color:#e68e8e}
+.car-nav{display:flex;align-items:center;gap:9px;
+  font-family:var(--mono);font-size:10px;color:var(--faint)}
+.car-nav .sep{flex:1}
+.car-nav button{background:transparent;border:1px solid var(--line);color:var(--ink-2);
+  border-radius:8px;padding:5px 12px;cursor:pointer;font-family:inherit;font-size:11px}
+.car-nav button:hover:not(:disabled){color:var(--ink);border-color:rgba(255,255,255,.28)}
+.car-nav button:disabled{opacity:.4;cursor:not-allowed}
+@media (max-width:760px){.car-track{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.car .pending{display:flex;align-items:center;gap:9px;color:var(--muted);padding:6px 0}
+.car .spin{width:13px;height:13px;border-radius:50%;border:2px solid var(--line);
+  border-top-color:var(--leaf);animation:csp .8s linear infinite}
+@keyframes csp{to{transform:rotate(360deg)}}
+#mxNote{margin:10px 0 0;font-size:11.5px;line-height:1.45;color:var(--amber)}
+#mxNote[hidden]{display:none}
+
+/* angka di dalam sel matriks */
+.mx-grid i{display:grid;place-items:center;font-family:var(--mono);font-size:9px;
+  color:rgba(232,242,236,.72);font-variant-numeric:tabular-nums;cursor:default}
+.mx-grid i.zero{color:transparent}
+.mx-grid i.diag{color:#eafff0;font-weight:600}
+#mxTip{position:fixed;z-index:80;pointer-events:none;opacity:0;transform:translate(-50%,-115%);
+  background:#0d1512;border:1px solid rgba(255,255,255,.2);border-radius:8px;
+  padding:6px 9px;font-family:var(--mono);font-size:10.5px;color:#e8f2ec;white-space:nowrap;
+  box-shadow:0 8px 24px rgba(0,0,0,.55);transition:opacity .1s ease}
+#mxTip.on{opacity:1}
+
 .foot{
   margin-top:clamp(26px,4vw,40px);padding-top:18px;
   border-top:1px solid var(--line);
@@ -410,7 +459,7 @@ td.barcell{width:32%}
     <div class="pick">
       <label for="runSel">Run</label>
       <select id="runSel" aria-label="Pilih hasil training"><option value="">Angka contoh</option></select>
-      <input id="runPath" type="text" spellcheck="false" placeholder="runs/run_..." aria-label="Path folder run">
+      <a class="try" href="/predict">Try it <span aria-hidden="true">→</span></a>
       <span class="state" id="state"><i></i><span>Demo</span></span>
     </div>
   </header>
@@ -483,6 +532,7 @@ td.barcell{width:32%}
         </div>
         <div id="matrix"></div>
         <div class="mx-legend"><span>0</span><span class="ramp"></span><span id="mxMax">maks</span></div>
+        <p class="note" id="mxNote" hidden></p>
       </article>
 
       <article class="panel sheet p-classes rise" style="--d:.36s">
@@ -658,6 +708,7 @@ async function kaggleState(){
   return {
     kind:"kaggle",
     label:"hasil deliverable · " + web.arch,
+    modelKey: webName,
     numClasses:d.num_classes || 15,
     classes:[],
     bench, web, meta0:d,
@@ -830,10 +881,7 @@ function render(st){
 
   renderMatrix(st);
 
-  $("#samples").innerHTML = st.images?.samples
-    ? `<img src="${st.images.samples}" alt="Grid contoh prediksi: label asli dan prediksi model">`
-    : "";
-  $("#samplesPanel").hidden = !st.images?.samples;
+  renderSamples(st);
 
   if (benchMode){ renderBench(st); renderInfo(st); }
 }
@@ -950,34 +998,110 @@ function animatePaths(){
   });
 }
 
+/* Carousel contoh prediksi: 4 kartu per halaman, prediksi nyata dari model aktif.
+   Panel disembunyikan kalau backend tidak tersedia (dibuka lewat http.server). */
+const carState = {items: [], page: 0};
+const CAR_PAGE = 4;
+
+async function renderSamples(st){
+  const host = $("#samples");
+  const panel = $("#samplesPanel");
+  if (isDemo()){ panel.hidden = true; return; }
+
+  if (!carState.items.length){
+    host.innerHTML = `<div class="car"><div class="pending" style="font-size:12px">
+      <span class="spin"></span>Menjalankan model pada sampel acak…</div></div>`;
+    panel.hidden = false;
+    try {
+      const model = st.modelKey || "";
+      const qs = new URLSearchParams({n: "12", seed: "7"});
+      if (model) qs.set("model", model);
+      const res = await fetch(`api/samples?${qs}`, {cache: "no-store"});
+      if (!res.ok) throw new Error("samples " + res.status);
+      carState.items = (await res.json()).items || [];
+    } catch {
+      panel.hidden = true;
+      host.innerHTML = "";
+      return;
+    }
+    carState.page = 0;
+  }
+  if (!carState.items.length){ panel.hidden = true; return; }
+
+  panel.hidden = false;
+  drawCarousel(host);
+}
+
+function drawCarousel(host){
+  const items = carState.items;
+  const pages = Math.ceil(items.length / CAR_PAGE);
+  carState.page = Math.min(carState.page, pages - 1);
+  const slice = items.slice(carState.page * CAR_PAGE, carState.page * CAR_PAGE + CAR_PAGE);
+
+  const cards = slice.map(it => `
+    <div class="car-card ${it.correct ? "" : "bad"}">
+      <img src="${it.thumb}" alt="${esc(it.file)}" loading="lazy">
+      <div class="car-meta">
+        <span class="car-true" title="label asli">${esc(prettyClass(it.folder))}</span>
+        <span class="car-pred" title="${esc(it.pred_class)}">${esc(prettyClass(it.pred_class))}</span>
+        <span class="car-conf">${(it.pred_prob*100).toFixed(1)}%${it.correct ? "" : " · salah"}</span>
+      </div>
+    </div>`).join("");
+
+  host.innerHTML = `<div class="car">
+      <div class="car-track">${cards}</div>
+      <div class="car-nav">
+        <button id="carPrev" ${carState.page === 0 ? "disabled" : ""}>← Sebelumnya</button>
+        <span class="sep"></span>
+        <span>${carState.page + 1} / ${pages}</span>
+        <span class="sep"></span>
+        <button id="carNext" ${carState.page >= pages - 1 ? "disabled" : ""}>Berikutnya →</button>
+      </div>
+    </div>`;
+
+  host.querySelector("#carPrev")?.addEventListener("click", () => {
+    if (carState.page > 0){ carState.page--; drawCarousel(host); }
+  });
+  host.querySelector("#carNext")?.addEventListener("click", () => {
+    if (carState.page < pages - 1){ carState.page++; drawCarousel(host); }
+  });
+}
+
+function prettyClass(name){
+  return String(name || "").replace(/___/g, " / ").replace(/_/g, " ")
+    .replace(/\s+/g, " ").trim();
+}
+
 function renderMatrix(st){
   const host = $("#matrix");
   $("#mxSub").textContent = isDemo() ? "aktual ↓ / prediksi → · contoh" : "aktual ↓ / prediksi →";
   const cls = st.classes || [];
-  // angka mentah dari run asli lebih baik daripada PNG matplotlib berlatar putih
-  if (!st.matrix && st.images?.matrix){
-    host.innerHTML = `<img class="mx-img" src="${st.images.matrix}" alt="Confusion matrix hasil evaluasi">`;
-    return;
-  }
   if (!cls.length){ host.innerHTML = ""; return; }
 
   const n = cls.length;
-  // angka contoh hanya untuk mode demo; run asli tanpa matrix JSON jangan
-  // menampilkan matriks karangan, cukup beri tahu bahwa detailnya tidak tersedia
-  if (!st.matrix && !isDemo()){
-    host.innerHTML = `<p class="mx-missing">Confusion matrix mentah tidak disertakan
-      pada run ini — hanya PNG di panel sebelah.</p>`;
+  const mx = st.matrix || (isDemo() ? demoMatrix(cls) : null);
+  if (!mx){
+    host.innerHTML = `<p class="mx-missing">Matriks konfusi angka tidak tersedia untuk run ini.</p>`;
     return;
   }
-  const mx = st.matrix || demoMatrix(cls);
   const max = Math.max(1, ...mx.flat());
   $("#mxMax").textContent = String(max);
+  const note = $("#mxNote");
+  if (note){
+    note.textContent = st.matrixNote || "";
+    note.hidden = !st.matrixNote;
+  }
 
+  const names = cls.map(c => c.name || "");
   const cells = mx.flatMap((row, r) => row.map((v, c) => {
     const a = v ? .05 + .93 * Math.pow(v/max, .6) : 0;
-    const rim = r === c ? "box-shadow:inset 0 0 0 1px rgba(255,255,255,.34);" : "";
-    return `<i style="background:rgba(142,230,164,${a.toFixed(3)});${rim}"
-      title="aktual ${String(r+1).padStart(2,"0")} → prediksi ${String(c+1).padStart(2,"0")}: ${v}"></i>`;
+    const diag = r === c;
+    const rim = diag ? "box-shadow:inset 0 0 0 1px rgba(255,255,255,.34);" : "";
+    const share = v ? ((v / Math.max(1, mx[r].reduce((s,x)=>s+x,0))) * 100).toFixed(1) + "%" : "0%";
+    const tip = `${names[r] || "aktual " + (r+1)} → ${names[c] || "prediksi " + (c+1)}: ${v} (${share} baris)`;
+    return `<i class="${v ? (diag ? "diag" : "") : "zero"}"
+      style="background:rgba(142,230,164,${a.toFixed(3)});${rim}"
+      data-tip="${esc(tip)}">${v || ""}</i>`;
   })).join("");
 
   host.innerHTML = `
@@ -989,6 +1113,30 @@ function renderMatrix(st){
         ${cls.map((_,i)=>`<span>${String(i+1).padStart(2,"0")}</span>`).join("")}
       </div>
     </div>`;
+  wireMatrixTip(host);
+}
+
+/* tooltip satu elemen, dipakai ulang semua sel */
+function wireMatrixTip(host){
+  let tip = document.getElementById("mxTip");
+  if (!tip){
+    tip = document.createElement("div");
+    tip.id = "mxTip";
+    document.body.appendChild(tip);
+  }
+  host.querySelectorAll(".mx-grid i").forEach(cell => {
+    cell.addEventListener("pointerenter", e => {
+      tip.textContent = e.currentTarget.dataset.tip || "";
+      const r = e.currentTarget.getBoundingClientRect();
+      tip.style.left = (r.left + r.width/2) + "px";
+      tip.style.top = r.top + "px";
+      tip.classList.add("on");
+    });
+    cell.addEventListener("pointerleave", () => tip.classList.remove("on"));
+  });
+  const hide = () => tip.classList.remove("on");
+  host.addEventListener("pointerleave", hide);
+  window.addEventListener("scroll", hide, {passive:true});
 }
 
 /* Baris = support kelas, diagonal = recall, sisanya disebar ke tetangga.
@@ -1012,7 +1160,7 @@ function demoMatrix(cls){
 
 async function loadRun(dir){
   dir = dir.replace(/\/+$/, "");
-  $("#runPath").value = dir;
+  carState.items = []; carState.page = 0;
   try {
     const [names, history, cfg, device] = await Promise.all([
       getJSON(dir + "/class_names.json"),
@@ -1032,6 +1180,24 @@ async function loadRun(dir){
       exists(`${dir}/${tag}_sample_predictions.png`),
       getJSON(`${dir}/${tag}_confusion_matrix.json`).catch(() => null)
     ]);
+
+    // run deliverable hanya menyimpan PNG; backend merekonstruksi angkanya dari
+    // per_class + confused_pairs supaya matriks bisa dirender HTML interaktif
+    let matrix = cmJson?.matrix || cmJson?.confusion_matrix || null;
+    let matrixNote = "";
+    if (!matrix){
+      const runId = dir.split("/").filter(Boolean).pop();
+      const rebuilt = await getJSON(`api/confusion?run=${encodeURIComponent(runId)}`)
+        .catch(() => null);
+      if (rebuilt?.matrix){
+        matrix = rebuilt.matrix;
+        if (!rebuilt.reconstructed_exactly){
+          matrixNote = `confused_pairs hanya memuat ${rebuilt.misclassified} dari `
+            + `${rebuilt.misclassified + rebuilt.unaccounted} kesalahan — `
+            + `${rebuilt.unaccounted} sel di luar diagonal tidak terinci (batas bawah).`;
+        }
+      }
+    }
 
     const classes = names.map((name, i) => {
       const row = per.find(p => p.class === name) || per[i] || {};
@@ -1062,7 +1228,8 @@ async function loadRun(dir){
       ].join(" · "),
       distTitle:"Sampel uji per kelas", distUnit:"sampel uji",
       classWeight:tc.class_weight || "balanced",
-      matrix: cmJson || null,
+      matrix: matrix || null, matrixNote,
+      modelKey: dir.split("/").filter(Boolean).pop(),
       history: history || {},
       metrics: metrics || {},
       meta,
@@ -1071,7 +1238,6 @@ async function loadRun(dir){
     });
   } catch {
     render(demoState());
-    $("#runPath").value = dir;
     $("#banner").hidden = false;
     $("#banner").lastElementChild.innerHTML =
       `<b>Tidak bisa memuat ${esc(dir)}.</b> Cek nama foldernya, atau buka lewat
@@ -1130,9 +1296,6 @@ async function discoverRuns(){
     if (sel.value === "kaggle") renderKaggle();
     else if (sel.value) loadRun(sel.value);
     else render(demoState());
-  });
-  $("#runPath").addEventListener("keydown", e => {
-    if (e.key === "Enter" && e.target.value.trim()) loadRun(e.target.value.trim());
   });
 
   // default: hasil deliverable kalau ada, karena itu angka yang dilaporkan

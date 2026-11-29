@@ -123,3 +123,45 @@ def test_arch_mapping_covers_every_metadata_model():
     meta = json.loads((ARTIFACTS / "model_metadata.json").read_text(encoding="utf-8"))
     for name in meta["models"]:
         assert name in ARCH_FOR_MODEL, f"{name} belum punya mapping arch"
+
+
+def _first_run_dir() -> str:
+    body = client.get("/api/runs").json()
+    assert body["count"] > 0
+    return body["runs"][0]["run_id"]
+
+
+def test_predict_page_serves_html():
+    res = client.get("/predict")
+    assert res.status_code == 200
+    assert "Coba klasifikasi daun" in res.text
+    # halaman ini memakai endpoint yang sama dengan dashboard
+    assert "api/models" in res.text and "api/predict" in res.text
+
+
+def test_confusion_reconstructs_runs_with_complete_pairs():
+    # m4b salah 20 kali dan seluruhnya masuk confused_pairs -> eksak
+    body = client.get("/api/confusion", params={"run": "m4b_mobilenetv3l_ft"}).json()
+
+    assert len(body["classes"]) == len(body["matrix"]) == 15
+    assert all(len(row) == 15 for row in body["matrix"])
+    flat = sum(sum(row) for row in body["matrix"])
+    assert flat == body["total"]
+    assert body["correct"] + body["misclassified"] == body["total"]
+    assert body["unaccounted"] == 0
+    assert body["reconstructed_exactly"] is True
+    assert body["correct"] > body["misclassified"]
+
+
+def test_confusion_flags_runs_with_truncated_pairs():
+    # m1/m3a/m4a salah lebih banyak daripada isi confused_pairs -> matriks
+    # hanya batas bawah, dan API harus mengatakannya, bukan mengarang angka
+    body = client.get("/api/confusion", params={"run": "m1_mobilenetv2_head"}).json()
+    assert body["reconstructed_exactly"] is False
+    assert body["unaccounted"] > 0
+    assert sum(sum(r) for r in body["matrix"]) < body["total"]
+
+
+def test_confusion_rejects_traversal_and_unknown_run():
+    assert client.get("/api/confusion", params={"run": "../artifacts"}).status_code == 400
+    assert client.get("/api/confusion", params={"run": "tidak_ada"}).status_code == 404
