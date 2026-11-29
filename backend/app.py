@@ -62,6 +62,71 @@ def class_names() -> list[str]:
     return raw["class_names"] if isinstance(raw, dict) else raw
 
 
+def run_dir_for(run_id: str) -> Path:
+    """Direktori run, divalidasi supaya tidak bisa keluar dari results/reports."""
+    if not run_id or "/" in run_id or "\\" in run_id or run_id.startswith("."):
+        raise HTTPException(400, f"run_id tidak valid: {run_id!r}")
+    run_dir = REPORTS / run_id
+    if not run_dir.is_dir():
+        raise HTTPException(404, f"run '{run_id}' tidak ada di {REPORTS}")
+    return run_dir
+
+
+def split_for(run_dir: Path) -> str:
+    for split in ("test", "val"):
+        if (run_dir / f"{split}_metrics.json").is_file():
+            return split
+    raise HTTPException(404, f"tidak ada metrik di {run_dir.name}")
+
+
+def build_confusion_matrix(run_dir: Path, split: str) -> dict:
+    """Susun ulang matriks dari per_class + confused_pairs.
+
+    Artefak deliverable hanya menyimpan PNG matriks; angkanya dapat direkonstruksi
+    persis karena diagonal = round(support x recall) dan seluruh sel di luar diagonal
+    dijumlahkan pada confused_pairs. Divalidasi: diagonal + off-diagonal == total support.
+    """
+    per_class = json.loads((run_dir / f"{split}_per_class.json").read_text(encoding="utf-8"))
+    pairs_path = run_dir / f"{split}_confused_pairs.json"
+    pairs = json.loads(pairs_path.read_text(encoding="utf-8")) if pairs_path.is_file() else []
+
+    names = [row["class"] for row in per_class]
+    n = len(names)
+    index = {name: i for i, name in enumerate(names)}
+
+    matrix = [[0] * n for _ in range(n)]
+    for row in per_class:
+        i = index[row["class"]]
+        matrix[i][i] = int(round(row["support"] * row["recall"]))
+    off_diagonal = 0
+    for pair in pairs:
+        i = index.get(pair["true_class"])
+        j = index.get(pair["pred_class"])
+        if i is None or j is None or i == j:
+            continue
+        matrix[i][j] = int(pair["count"])
+        off_diagonal += int(pair["count"])
+
+    total = sum(row["support"] for row in per_class)
+    diagonal = sum(matrix[i][i] for i in range(n))
+    unaccounted = total - diagonal - off_diagonal
+    return {
+        "run_id": run_dir.name,
+        "split": split,
+        "classes": names,
+        "matrix": matrix,
+        "supports": [row["support"] for row in per_class],
+        "total": total,
+        "correct": diagonal,
+        "misclassified": off_diagonal,
+        # confused_pairs hanya menyimpan N pasangan teratas; pada model yang
+        # salah lebih banyak daripada isi daftar, sel di luar diagonal tidak
+        # lengkap sehingga matriks hanya batas bawah
+        "unaccounted": max(0, unaccounted),
+        "reconstructed_exactly": unaccounted == 0,
+    }
+
+
 def cfg_data_for(arch: str) -> dict:
     """Blok `data` minimal yang dibutuhkan src.data.preprocess_image."""
     return {
@@ -198,6 +263,86 @@ def runs():
     return {"count": len(out), "runs": out}
 
 
+@app.get("/api/confusion")
+def confusion(run: str = Query(..., description="nama direktori di results/reports")):
+    """Matriks konfusi sebagai angka (bukan PNG) untuk dirender HTML."""
+    run_dir = run_dir_for(run)
+    split = split_for(run_dir)
+    return build_confusion_matrix(run_dir, split)
+
+
+def _data_root() -> Path | None:
+    cfg = ROOT / "configs" / "default.yaml"
+    try:
+        import yaml
+
+        root = Path(str(yaml.safe_load(cfg.read_text(encoding="utf-8"))["data"]["root"]))
+    except Exception:
+        root = ROOT / "data"
+    if not root.is_absolute():
+        root = ROOT / root
+    return root if root.is_dir() else None
+
+
+@app.get("/api/samples")
+def samples(
+    n: int = Query(4, ge=1, le=24),
+    seed: int | None = Query(None),
+    model: str | None = Query(None),
+):
+    """Prediksi nyata model pada n gambar acak dari dataset lokal (untuk carousel)."""
+    import numpy as np
+    from PIL import Image
+
+    root = _data_root()
+    if root is None:
+        raise HTTPException(503, "folder dataset tidak ada; set data.root di configs/default.yaml")
+
+    folders = sorted(p for p in root.iterdir() if p.is_dir())
+    if not folders:
+        raise HTTPException(503, f"tidak ada folder kelas di {root}")
+
+    rng = np.random.default_rng(seed)
+    order_idx = rng.permutation(len(folders))[: min(n, len(folders))]
+    picked = []
+    for idx in order_idx:
+        folder = folders[int(idx)]
+        files = sorted(f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in
+                       {".jpg", ".jpeg", ".png", ".bmp"})
+        if files:
+            picked.append((folder.name, files[int(rng.integers(len(files)))]))
+
+    entry = load_model(model)
+    from src.data import preprocess_image
+
+    names = class_names()
+    out = []
+    for folder_name, path in picked:
+        image = Image.open(path).convert("RGB")
+        display_rgb, batch = preprocess_image(image, entry["cfg_data"], entry["arch"])
+        raw = entry["model"].predict(batch, verbose=0)[0]
+        cal = calibrate(raw, entry["temperature"])
+        order = np.argsort(cal)[::-1][:3]
+        best = int(order[0])
+        buf = io.BytesIO()
+        Image.fromarray(display_rgb).save(buf, format="JPEG", quality=82, optimize=True)
+        out.append(
+            {
+                "file": path.name,
+                "folder": folder_name,
+                "thumb": "data:image/jpeg;base64,"
+                + base64.b64encode(buf.getvalue()).decode("ascii"),
+                "pred_class": names[best],
+                "pred_prob": float(cal[best]),
+                "correct": names[best] == folder_name,
+                "top_k": [
+                    {"class": names[int(i)], "prob": float(cal[int(i)])} for i in order
+                ],
+            }
+        )
+    return {"model": entry["key"], "count": len(out), "items": out}
+
+
 @app.post("/api/predict")
 async def predict(
     request: Request,
@@ -294,4 +439,12 @@ def dashboard():
     page = ROOT / "dashboard.html"
     if not page.is_file():
         raise HTTPException(404, "dashboard.html tidak ditemukan")
+    return FileResponse(page, media_type="text/html")
+
+
+@app.get("/predict")
+def predict_page():
+    page = ROOT / "predict.html"
+    if not page.is_file():
+        raise HTTPException(404, "predict.html tidak ditemukan")
     return FileResponse(page, media_type="text/html")
